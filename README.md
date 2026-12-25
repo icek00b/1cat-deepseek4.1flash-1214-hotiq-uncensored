@@ -33,7 +33,7 @@ Serving host (all eight cards drive the engine):
 | GPUs | 8 × Tesla V100-PCIE-32GB, 250 W limit, 1380 MHz max SM clock |
 | PCIe | all 8 cards behind one Broadcom/LSI PEX880xx Gen4 switch; each link Gen3 ×4; every pair passes P2P read/write |
 | Driver / CUDA | NVIDIA driver 580.173.02, CUDA 12.8 toolkit, PyTorch 2.10.0+cu128 |
-| Storage | 1 TB NVMe (SK Hynix PC611) holds the ~520 GB model package; two 1 TB SATA SSDs (Samsung 870 EVO, 860 EVO) for OS/scratch |
+| Storage | 1 TB NVMe (SK Hynix PC611) holds the ~520 GB model package; two 1 TB SATA SSDs for OS/scratch |
 
 Settings of the measured build: stock clocks, no overclocking, IOMMU passthrough/off on the
 GPU path, ACS redirect cleared on the switch ports between GPUs (see step 6 of the build).
