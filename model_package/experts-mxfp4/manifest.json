@@ -1,0 +1,9 @@
+{
+ "format": "nvfp4-8r-mxfp4-v2-id-order",
+ "num_layers": 40,
+ "tp_ranks": 4,
+ "num_experts": 384,
+ "expert_bytes": 4874240,
+ "file": "L{layer:02d}-r{rank}.bin",
+ "comment": "One file per (layer, tensor-parallel rank): the 384 routed experts of that rank in expert-id order, 4,874,240 bytes each (gate codes, gate E8M0 scales, up codes, up scales, down codes, down scales), folded exactly from the NVFP4 safetensors."
+}

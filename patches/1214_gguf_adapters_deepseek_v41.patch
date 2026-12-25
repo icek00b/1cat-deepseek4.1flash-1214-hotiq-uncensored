@@ -1,0 +1,128 @@
+DeepSeek-V4.1-Flash-1214 adaptation of vllm/model_executor/model_loader/gguf_adapters/deepseek_v41.py: merged Engram table, VL router bias side tensor, attn_output_a shape, engram_gate/kv names.
+Base: vllm/model_executor/model_loader/gguf_adapters/deepseek_v41.py sha256 bcdb11f37eb001f4de5adf8534795f74b299f7bdebc3788e99c2125f957b1730 (the Python source of the 1.5.2.dev1277+ds41v100.pp2tp4 wheel build).
+Result: sha256 3f3a637a38defec6f6e1658520901464614dcc74ef67a74c433064962913138d. Apply in the engine source root with: patch -p1 < this-file
+
+--- a/vllm/model_executor/model_loader/gguf_adapters/deepseek_v41.py
++++ b/vllm/model_executor/model_loader/gguf_adapters/deepseek_v41.py
+@@ -14,6 +14,8 @@
+ import numpy as np
+ import torch
+ 
++from vllm.transformers_utils.gguf_config import read_gguf_metadata
++
+ from .qwen35 import _dequantize_embedding, _validate_embedding_range
+ from .qwen35_moe import Qwen35MoeAdapter
+ 
+@@ -55,6 +57,8 @@
+     "engram_wkv.weight": "engram.wkv.weight",
+     "engram_q.weight": "engram.q_weight",
+     "engram_k.weight": "engram.k_weight",
++    "engram_gate.weight": "engram.q_weight",
++    "engram_kv.weight": "engram.wkv.weight",
+     **{
+         f"hc_{branch}_{part}.weight": f"hc_{branch}_{part}"
+         for branch in ("attn", "ffn")
+@@ -79,6 +83,9 @@
+     gguf.GGMLQuantizationType.F32,
+     gguf.GGMLQuantizationType.BF16,
+ )
++# Tensors present in the 1214 checkpoint but not backbone weights: VL-only
++# router bias per layer, and the merged Engram table consumed by engram_io.
++_SIDE = ("exp_probs_b_vl.bias", "per_layer_token_embd.weight")
+ 
+ 
+ class DeepseekV41Adapter:
+@@ -119,8 +126,7 @@
+             "attn_kv_a_norm.weight": (c.head_dim,),
+             "attn_output_a.weight": (
+                 c.num_attention_heads * c.head_dim // c.o_groups,
+-                c.o_lora_rank,
+-                c.o_groups,
++                c.o_groups * c.o_lora_rank,
+             ),
+             "attn_output_b.weight": (c.o_groups * c.o_lora_rank, h),
+             "attn_sinks.weight": (c.num_attention_heads,),
+@@ -146,10 +152,6 @@
+             "token_embd.weight": (h, c.vocab_size),
+             "output.weight": (h, c.vocab_size),
+             "output_norm.weight": (h,),
+-            "engram_token_map.weight": (c.vocab_size,),
+-            "engram_primes.weight": (24, 2),
+-            "engram_offsets.weight": (24, 2),
+-            "engram_multipliers.weight": (4, 2),
+         }
+         for layer in range(c.num_hidden_layers):
+             values = dict(common)
+@@ -177,9 +179,8 @@
+             if layer in c.engram_layer_ids:
+                 values.update(
+                     {
+-                        "engram_q.weight": (h, c.hc_mult),
+-                        "engram_k.weight": (h, c.hc_mult),
+-                        "engram_wkv.weight": (6144, (c.hc_mult + 1) * h),
++                        "engram_gate.weight": (h, c.hc_mult),
++                        "engram_kv.weight": (6144, (c.hc_mult + 1) * h),
+                     }
+                 )
+             result.update(
+@@ -188,9 +189,10 @@
+         return result
+ 
+     def build_name_map(self, tensors):
++        side = {k for k in tensors if k.endswith(_SIDE)}
+         missing, extra = (
+             self.expected.keys() - tensors.keys(),
+-            tensors.keys() - self.expected.keys(),
++            tensors.keys() - self.expected.keys() - side,
+         )
+         if missing or extra:
+             raise ValueError(
+@@ -199,6 +201,8 @@
+             )
+         result = {}
+         for raw, tensor in tensors.items():
++            if raw in side:
++                continue
+             if tuple(map(int, tensor.shape)) != self.expected[raw]:
+                 raise ValueError(f"V4.1 GGUF shape mismatch: {raw}")
+             if "_exps.weight" in raw and int(tensor.tensor_type) not in (16, 17, 29):
+@@ -297,6 +301,13 @@
+                 )
+         for raw, name in regular.items():
+             tensor = tensors[raw]
++            if raw.endswith("engram_gate.weight"):
++                # Fused q*k product; GGUF stores data already transposed to
++                # (hc_mult, hidden), matching the q_weight parameter layout.
++                yield name, torch.from_numpy(
++                    np.ascontiguousarray(tensor.data).copy()
++                )
++                continue
+             if raw.startswith("engram_"):
+                 expected = (
+                     gguf.GGMLQuantizationType.I32
+@@ -334,3 +345,25 @@
+             else:
+                 yield name, self._dense(tensor, torch.float32)
+         yield from self._expert_weights(tensors, experts, dtype)
++        # The 1214 checkpoint stores the Engram hash constants as GGUF
++        # metadata, not tensors. Synthesize the four integer layouts the
++        # model registers (token_map I32; primes/offsets/multipliers I64).
++        meta = read_gguf_metadata(self.gguf_shard_paths[0])
++        yield "model.engram_token_map", torch.from_numpy(
++            np.asarray(meta["deepseek41.engram.token_map"], dtype=np.int32)
++        )
++        yield "model.engram_primes", torch.from_numpy(
++            np.asarray(meta["deepseek41.ple.head_vocab_sizes"], dtype=np.int64).reshape(2, 24)
++        )
++        offs = np.asarray(meta["deepseek41.ple.head_offsets"], dtype=np.int64).reshape(2, 24)
++        # The 1214 checkpoint stores GLOBAL row-space offsets: layer 1's
++        # offsets begin at 384006168 (= layer 0 table rows) and run to
++        # 768022850. The shared reader bounds each row_id against its own
++        # table's row count and computes file_offset = table.offset +
++        # row_id*144, so layer 1 must use LOCAL (0-based) offsets exactly as
++        # the 1017 checkpoint does. Subtract the layer-0 base.
++        offs[1] -= offs[1][0]
++        yield "model.engram_offsets", torch.from_numpy(offs)
++        yield "model.engram_multipliers", torch.from_numpy(
++            np.asarray(meta["deepseek41.ple.layer_multipliers"], dtype=np.int64).reshape(2, 4)
++        )

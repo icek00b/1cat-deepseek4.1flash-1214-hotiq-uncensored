@@ -1,0 +1,15 @@
+DeepSeek-V4.1-Flash-1214 adaptation of vllm/models/deepseek_v41/model.py: k_weight initialized to ones, not empty.
+Base: vllm/models/deepseek_v41/model.py sha256 5c6bca5834e74d888b7e0240af995e9978ba18dac742bd074420b7bf0fad2a9b (the Python source of the 1.5.2.dev1277+ds41v100.pp2tp4 wheel build).
+Result: sha256 405e4c73bed930166880190c65d95a90f22f57d3852b1e98dc7d3a4e566d47f1. Apply in the engine source root with: patch -p1 < this-file
+
+--- a/vllm/models/deepseek_v41/model.py
++++ b/vllm/models/deepseek_v41/model.py
+@@ -233,7 +233,7 @@
+             torch.empty(4, config.hidden_size, dtype=torch.float32), requires_grad=False
+         )
+         self.k_weight = nn.Parameter(
+-            torch.empty(4, config.hidden_size, dtype=torch.float32), requires_grad=False
++            torch.ones(4, config.hidden_size, dtype=torch.float32), requires_grad=False
+         )
+ 
+     def forward(self, x, io, valid_tokens):

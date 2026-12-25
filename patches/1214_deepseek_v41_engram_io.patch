@@ -1,0 +1,77 @@
+DeepSeek-V4.1-Flash-1214 adaptation of vllm/model_executor/layers/deepseek_v41_engram_io.py on top of deepseek_v41_engram_io.patch: merged per_layer_token_embd.weight IQ4_NL Engram table split into layers 1 and 14.
+Base: vllm/model_executor/layers/deepseek_v41_engram_io.py sha256 f97b6a462a624a534d3052290d67fdd059be133c2ed6ec6e2e735fa613df6ff4 (the 1017 lane's deployed engine file, i.e. the 1.5.2.dev1277+ds41v100.pp2tp4 wheel after deepseek_v41_engram_io.patch).
+Result: sha256 e8eec84a11f850522345786716817453cd90242f06f5175278dd47dbbf99631a. Apply in the engine source root with: patch -p1 < this-file
+
+--- a/vllm/model_executor/layers/deepseek_v41_engram_io.py
++++ b/vllm/model_executor/layers/deepseek_v41_engram_io.py
+@@ -54,8 +54,24 @@
+     if path.endswith(".json"):
+         return _mxfp4_table_specs(path)
+     reader = gguf.GGUFReader(path, mode="r")
+-    expected = ("blk.1.engram_embd.weight", "blk.14.engram_embd.weight")
+     tensors = {t.name: t for t in reader.tensors}
++    if "per_layer_token_embd.weight" in tensors:
++        # Merged Engram table for layers 1+14 in one IQ4_NL tensor.
++        t = tensors["per_layer_token_embd.weight"]
++        if int(t.tensor_type) != 20 or len(t.shape) != 2 or int(t.shape[0]) != 256:
++            raise ValueError("V4.1 shared Engram requires IQ4_NL rows of width 256")
++        rows = int(t.shape[1])
++        split = 384006168
++        if rows != split + 384016682:
++            raise ValueError("V4.1 merged Engram table has unexpected row count")
++        base = os.path.abspath(path)
++        return (
++            EngramTableSpec(base, int(t.data_offset), split, "iq4_nl"),
++            EngramTableSpec(
++                base, int(t.data_offset) + split * 144, rows - split, "iq4_nl"
++            ),
++        )
++    expected = ("blk.1.engram_embd.weight", "blk.14.engram_embd.weight")
+     if set(tensors) != set(expected):
+         raise ValueError("V4.1 Engram sidecar must contain exactly layers 1 and 14")
+     result = []
+@@ -346,6 +362,26 @@
+         ):
+             raise ValueError("Invalid Engram table or row count")
+         count = tokens * 24
++        if not getattr(self, "_dbg", False):
++            self._dbg = True
++            w = channel * self.channel_words
++            b = self.control_host
++            print(
++                "[engram-dbg] rank=%d ch=%d count=%d ready=%d fail=%d seq=%d echo=%d "
++                "reqtag=%d reqcount=%d"
++                % (
++                    self.rank, channel, count,
++                    int(b[w]), int(b[w + 1]), int(self.counters[channel]), int(b[w + 5]),
++                    int(b[w + 8 + self.rank * self.rank_words]),
++                    int(b[w + 8 + self.rank * self.rank_words + 2]),
++                ),
++                flush=True,
++            )
++            try:
++                if _IO_INSTANCES and _IO_INSTANCES[0].owner is not None:
++                    print("[engram-dbg] owner.error=%r" % (_IO_INSTANCES[0].owner.reader.error(),), flush=True)
++            except Exception as _e:
++                print("[engram-dbg] owner-err-fail %r" % (_e,), flush=True)
+         _wait[(1,)](
+             self.control_view,
+             self.counters,
+@@ -373,6 +409,9 @@
+             self.ready = False
+ 
+ 
++_IO_INSTANCES = []
++
++
+ class SharedEngramIO:
+     def __init__(self, path, max_tokens=2048, group=None):
+         from .quantization.gguf_shared_storage import _join_shared_group
+@@ -391,6 +430,7 @@
+         )
+         self.runtime = None
+         try:
++            _IO_INSTANCES.append(self)
+             self.runtime = SharedEngramRank(
+                 self.data, self.control, group.rank_in_group, specs, max_tokens
+             )

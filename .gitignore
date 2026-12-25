@@ -1,0 +1,25 @@
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Build output
+/build/
+logs/
+/packs/
+/models/
+/state/
+/cache/
+/private/
+
+# Large model weight files and run logs (weights are downloaded separately; see README.md)
+*.pt
+*.npz
+*.npy
+*.so
+*.gguf
+*.safetensors
+*.bin
+
+# Measurement logs: keep test receipts, drop run logs
+*.jsonl
+!quality/closeness-test/receipts/*.jsonl

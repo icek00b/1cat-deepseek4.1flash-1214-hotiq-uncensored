@@ -1,0 +1,126 @@
+vllm-pcie-allreduce (squibloads) adaptation of vllm/distributed/device_communicators/custom_all_reduce.py for this lane: VLLM_CAR_P2P_MESH / VLLM_CAR_MAX_BYTES / VLLM_CAR_GRAPH_ONLY, and the verify_p2p port-back from the production lane.
+Base: custom_all_reduce.py.orig sha256 2ea9760810015521e7ed87309176f5ba7b6851c2ad7bcc72720a05d37f05ee45 (the 1214 lane's pre-CAR file, also kept as vllm/distributed/device_communicators/custom_all_reduce.py.orig).
+Result: sha256 232557acc0cd0793b5f4e5f740620f87731484f439218b3a1d7c761ab1fbb94e. Apply in the engine source root with: patch -p1 < this-file
+
+--- a/vllm/distributed/device_communicators/custom_all_reduce.py
++++ b/vllm/distributed/device_communicators/custom_all_reduce.py
+@@ -15,6 +15,7 @@
+ from vllm.distributed.device_communicators.all_reduce_utils import (
+     CUSTOM_ALL_REDUCE_MAX_SIZES,
+     gpu_p2p_access_check,
++    run_p2p_access_test,
+ )
+ from vllm.distributed.parallel_state import in_the_same_node_as
+ from vllm.logger import init_logger
+@@ -97,6 +98,23 @@
+     return True
+ 
+ 
++def _group_p2p_verified(
++    group: ProcessGroup, device_index: int, group_device_indices: list[int]
++) -> bool:
++    """Run the real CUDA IPC write test from this rank's device to every peer
++    device of the group and agree on the result within the group.
++
++    Unlike `gpu_p2p_access_check` it needs no world barrier, so ranks of other
++    pipeline stages that do not provision these collectives cannot wedge it,
++    and it tests the group's own devices rather than its rank numbers.
++    """
++    peers = [index for index in group_device_indices if index != device_index]
++    local_ok = all(run_p2p_access_test([device_index] * len(peers), peers))
++    statuses: list[bool | None] = [None] * len(group_device_indices)
++    dist.all_gather_object(statuses, local_ok, group=group)
++    return all(status is True for status in statuses)
++
++
+ def is_weak_contiguous(inp: torch.Tensor):
+     return inp.is_contiguous() or (
+         inp.storage().nbytes() - inp.storage_offset() * inp.element_size()
+@@ -115,6 +133,7 @@
+         max_size=8192 * 1024,
+         symm_mem_enabled=False,
+         long_prefill_fusion_enabled=False,
++        verify_p2p=False,
+     ) -> None:
+         """
+         Args:
+@@ -122,6 +141,8 @@
+                 default process group.
+             device: the device to bind the CustomAllreduce to. If None,
+                 it will be bound to f"cuda:{local_rank}".
++            verify_p2p: run the real P2P access test on the group's devices
++                even when VLLM_SKIP_P2P_CHECK trusts the driver's report.
+         It is the caller's responsibility to make sure each communicator
+         is bind to a unique device, and all communicators in this group
+         are in the same node.
+@@ -214,6 +235,22 @@
+         # this checks hardware and driver support for NVLink
+         assert current_platform.is_cuda_alike()
+         fully_connected = current_platform.is_fully_connected(physical_device_ids)
++        if not fully_connected and os.environ.get("VLLM_CAR_P2P_MESH") == "1":
++            # vllm-pcie-allreduce: 1Cat's push kernels need only peer stores, which PCIe P2P
++            # carries (verify/car_gate.py). Every rank must agree on the path it takes.
++            local_ok = all(
++                torch.cuda.can_device_access_peer(device.index, device_ids.index(p))
++                for p in physical_device_ids
++                if p != physical_device_id
++            )
++            p2p_ok: list[bool | None] = [None] * world_size
++            dist.all_gather_object(p2p_ok, local_ok, group=self.group)
++            fully_connected = all(ok is True for ok in p2p_ok)
++            logger.info(
++                "VLLM_CAR_P2P_MESH: custom allreduce treats GPUs %s as fully connected: %s",
++                physical_device_ids,
++                fully_connected,
++            )
+         tp8_hierarchical = False
+         hierarchical_peer_ranks: tuple[int, ...] | None = None
+         if world_size > 2 and not fully_connected:
+@@ -263,11 +300,17 @@
+         # this is expensive to compute at the first time
+         # then we cache the result
+         # On AMD GPU, p2p is always enabled between XGMI connected GPUs
+-        if (
+-            not tp8_hierarchical
+-            and not current_platform.is_rocm()
+-            and not _can_p2p(rank, world_size)
+-        ):
++        if tp8_hierarchical or current_platform.is_rocm():
++            p2p_ok = True
++        elif verify_p2p:
++            p2p_ok = _group_p2p_verified(
++                self.group,
++                device.index,
++                [device_ids.index(physical) for physical in physical_device_ids],
++            )
++        else:
++            p2p_ok = _can_p2p(rank, world_size)
++        if not p2p_ok:
+             logger.warning(
+                 "Custom allreduce is disabled because your platform lacks "
+                 "GPU P2P capability or P2P test failed. To silence this "
+@@ -315,6 +358,11 @@
+         self.dispatch_max_size = (
+             min(max_size, 8192 * 1024) if long_prefill_fusion_enabled else max_size
+         )
++        if os.environ.get("VLLM_CAR_MAX_BYTES"):
++            # vllm-pcie-allreduce: above the push kernel's sizes the cross-root pull path loses to NCCL
++            self.dispatch_max_size = min(
++                self.dispatch_max_size, int(os.environ["VLLM_CAR_MAX_BYTES"])
++            )
+         self.rank = rank
+         self.world_size = world_size
+         self.fully_connected = fully_connected
+@@ -438,6 +486,12 @@
+             )
+         # for 4 or more non NVLink-capable GPUs, custom allreduce provides
+         # little performance improvement over NCCL.
++        if (
++            os.environ.get("VLLM_CAR_GRAPH_ONLY") == "1"
++            and not torch.cuda.is_current_stream_capturing()
++        ):
++            # vllm-pcie-allreduce: outside capture 1Cat runs pull, which loses to NCCL across PCIe
++            return False
+         if self.world_size == 2 or self.fully_connected:
+             return inp_size < self.dispatch_max_size
+         return False
