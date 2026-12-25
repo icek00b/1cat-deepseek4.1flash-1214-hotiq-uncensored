@@ -29,11 +29,11 @@ Serving host (all eight cards drive the engine):
 |---|---|
 | Motherboard | Supermicro X11SPL-F, BIOS 3.1 |
 | CPU | 1 × Intel Xeon Gold 6230 @ 2.10 GHz (20 cores / 40 threads) |
-| Memory | 4 × 32 GB Samsung DDR4-2666 ECC + 2 × 256 GB Intel Optane DIMMs (439 GiB visible) |
+| Memory | 4 × Samsung M393A4K40CB2-CTD 32 GB DDR4-2666 ECC + 2 × Intel NMA1XXD256GQS 256 GB Optane DIMMs (439 GiB visible) — the Optane pair is the cheap way to hold the Engram tables and the native-reading expert staging (~166 GB pinned) without filling the box with DDR4 |
 | GPUs | 8 × Tesla V100-PCIE-32GB, 250 W limit, 1380 MHz max SM clock |
 | PCIe | all 8 cards behind one Broadcom/LSI PEX880xx Gen4 switch; each link Gen3 ×4; every pair passes P2P read/write |
 | Driver / CUDA | NVIDIA driver 580.173.02, CUDA 12.8 toolkit, PyTorch 2.10.0+cu128 |
-| Storage | 1 TB NVMe (SK Hynix PC611) holds the ~520 GB model package; two 1 TB SATA SSDs for OS/scratch |
+| Storage | 1 TB NVMe (SK Hynix PC611) holds the ~520 GB model package; two 1 TB SATA SSDs (Samsung 870 EVO, 860 EVO) for OS/scratch |
 
 Settings of the measured build: stock clocks, no overclocking, IOMMU passthrough/off on the
 GPU path, ACS redirect cleared on the switch ports between GPUs (see step 6 of the build).
