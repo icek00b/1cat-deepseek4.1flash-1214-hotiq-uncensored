@@ -4,7 +4,7 @@ This repository builds and runs **DeepSeek-V4.1-Flash-1214 (uncensored)** on eig
 **Tesla V100-PCIE-32GB** cards. All 15,360 routed experts live in GPU memory: the busy
 ("hot") experts are the native MXFP4 experts of
 Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored, re-laid-out byte-exact for the
-TP4 pack format (never quantized from NVFP4), the rest are read from compressed
+TP4 pack format, the rest are read from compressed
 IQ2-class GGUF records. Decoding is accelerated by a DSpark FP8 draft
 head (5 speculative tokens), the engine runs PP2×TP4 over PCIe peer-to-peer all-reduce.
 
@@ -78,8 +78,7 @@ rev `8108c1f477ea…`: `config.json`, `tokenizer.json`, `tokenizer_config.json`,
 (layer, TP rank) — 384 experts in expert-id order × 4,874,240 bytes. The source is
 [`Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored`](https://huggingface.co/Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored)
 (Heretic directional abliteration of `deepseek-ai/DeepSeek-V4.1-Flash-1214`, native mixed-MXFP4:
-`float4_e2m1fn_x2` codes + one E8M0 scale per 32 values). The experts were **never** NVFP4 and
-never folded to MXFP4 (that was the 1017 uplift's route); here the native MXFP4 expert weights
+`float4_e2m1fn_x2` codes + one E8M0 scale per 32 values). Here the native MXFP4 expert weights
 pass through byte-exact — `tools/conversion/make_bins_mxfp4.py` applies only the TP-rank
 split and the w2 padding.
 
@@ -247,16 +246,8 @@ CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 NVFP4_OPTION=slots1 \
 
 **1214 lane, live traffic** (log of the measured process, started 2026-12-21 03:20, sampled
 2026-12-25): 3,403 speculative-decode windows, mean acceptance length 3.49, accepted decode
-throughput p50 31.7 / p90 49.3 / max 116.6 tok/s under mixed traffic; prompt peak
-52,158 tok/s; prefix-cache hit rate ≈80% over the run; the newest windows show acceptance
+throughput p50 31.7 / p90 49.3 / max 116.6 tok/s under mixed traffic; prefix-cache hit rate ≈80% over the run; the newest windows show acceptance
 lengths up to 4.46 and 65 tok/s accepted.
-
-**1017 build of the same method** (close-out, 2026-11-13; full tables in
-`docs/measurements.md`): 117.7 tok/s general / 94.7 tok/s legal-style decode with one request
-at a time, 176.2 tok/s with three concurrent requests (1.48×), code 143–175 tok/s over 1K–256K
-prompts, first token 43.8 s after a 128K prompt and 86.7 s after 256K, 95.1 % next-token
-agreement with the NVFP4 pack, snapshot-hit follow-up at 100K tokens 0.69 s instead of 31.0 s.
-Quality of the fast IQ prompt-reading tiers is not established beyond that closeness test.
 
 ---
 
@@ -275,8 +266,6 @@ validate-then-repair tool-input layer that pairs with these engine changes.
 - The lane's patches, converters and documentation were largely written and tested with the
   assistance of the served model itself (DeepSeek-V4.1-Flash), under operator review; every
   measurement is from the operator's hardware.
-- Weights keep their upstream licences (MIT for the 1214 checkpoint and NVFP4 packs; see
-  `LICENSES/`, `NOTICE`, `LICENSE`, `CREDITS.md`).
 - The 1017 build's README is preserved at `tools/README-1017-uplift.md`; `CHANGELOG.md`,
   `docs/`, `quality/`, `harness/` and most of `run/` are that build's published record, and
   some `run/`/`engine/configs/` files still carry 1017 model names.
