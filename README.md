@@ -2,8 +2,10 @@
 
 This repository builds and runs **DeepSeek-V4.1-Flash-1214 (uncensored)** on eight
 **Tesla V100-PCIE-32GB** cards. All 15,360 routed experts live in GPU memory: the busy
-("hot") experts run at exact MXFP4 precision folded from an NVFP4 checkpoint, the rest are
-read from compressed IQ2-class GGUF records. Decoding is accelerated by a DSpark FP8 draft
+("hot") experts are the native MXFP4 experts of
+Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored, re-laid-out byte-exact for the
+TP4 pack format (never quantized from NVFP4), the rest are read from compressed
+IQ2-class GGUF records. Decoding is accelerated by a DSpark FP8 draft
 head (5 speculative tokens), the engine runs PP2×TP4 over PCIe peer-to-peer all-reduce.
 
 The tree contains everything except compiled binaries and model weights:
@@ -72,36 +74,28 @@ rev `8108c1f477ea…`: `config.json`, `tokenizer.json`, `tokenizer_config.json`,
 `model-00044/45/46-of-00048.safetensors` + `model.safetensors.index.json` → `PKG/dspark/`
 (`dspark/config.json` ships in `model_package/`).
 
-**NVFP4 checkpoint → MXFP4 expert packs (279 GB).** `PKG/experts-mxfp4/` holds one file per
-(layer, TP rank) — 384 experts in expert-id order × 4,874,240 bytes — folded exactly from an
-NVFP4 Flash-1214 checkpoint. Candidates published around the build date:
-[`Xylolabs/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4`](https://huggingface.co/Xylolabs/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4)
-(48 shards, ≈429 GB, MIT),
-[`heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4`](https://huggingface.co/heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4),
-[`canada-quant/DeepSeek-V4.1-Flash-1214-NVFP4`](https://huggingface.co/canada-quant/DeepSeek-V4.1-Flash-1214-NVFP4),
-[`kyaky/DeepSeek-V4.1-Flash-1214-NVFP4`](https://huggingface.co/kyaky/DeepSeek-V4.1-Flash-1214-NVFP4).
-The exact revision used for the measured packs was not recorded; any of these folds, and
-`tools/conversion/build_packs.py` validates the copy before folding.
+**Native MXFP4 checkpoint → expert packs (279 GB).** `PKG/experts-mxfp4/` holds one file per
+(layer, TP rank) — 384 experts in expert-id order × 4,874,240 bytes. The source is
+[`Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored`](https://huggingface.co/Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored)
+(Heretic directional abliteration of `deepseek-ai/DeepSeek-V4.1-Flash-1214`, native mixed-MXFP4:
+`float4_e2m1fn_x2` codes + one E8M0 scale per 32 values). The experts were **never** NVFP4 and
+never folded to MXFP4 (that was the 1017 uplift's route); here the native MXFP4 expert weights
+pass through byte-exact — `tools/conversion/make_bins_mxfp4.py` applies only the TP-rank
+split and the w2 padding.
 
-Build the packs (CPU-only; ≈750 GB free for source + output):
+Build the packs (CPU-only; model checkpoint download + pack output on disk):
 
 ```bash
-export LANE=/path/to/build        # must contain a models/ child; output lives inside LANE
-python tools/conversion/build_packs.py \
-  --weights   "$LANE/models/DeepSeek-V4.1-Flash-1214-NVFP4" \
-  --verification-log "$LANE/logs/copy_weights.log" \
-  --tally     "$LANE/tally.npz" \
-  --output    "$LANE/packs/experts-mxfp4" \
-  --workers   12
+python tools/conversion/make_bins_mxfp4.py \
+  /path/to/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored \
+  /path/to/pkg/experts-mxfp4
 ```
 
-- the verification log must contain the line `ALL-VERIFIED 84` (see
-  `harness/run/copy_weights.sh` for the hashing pattern);
-- `--tally` is a `.npz` with `phases` (including `"teacher"`) and `counts` of shape
-  `(len(phases), 40, 384)`;
-- the builder emits v1 hot/cold split files (`L{layer}-r{rank}-{hot,cold}.bin`, manifest
-  `nvfp4-8r-mxfp4-v1`); the engine reads both v1 and the v2 id-order layout shipped in
-  `PKG/experts-mxfp4`.
+- codes and E8M0 scales pass through byte-exact; only the TP-rank split and the w2
+  padding of the pack layout are applied — a spot check is one `memcmp` against the
+  checkpoint tensors;
+- the shipped `PKG/experts-mxfp4/manifest.json` carries the
+  `nvfp4-8r-mxfp4-v2-id-order` layout the engine expects.
 
 **Tier maps.** `model_package/tier_maps/*.json` (format `nvfp4-8r-tier-map-v1`) name the hot
 expert ids per layer and carry a sha256 digest per stage; the loader verifies count, ids and
@@ -295,7 +289,7 @@ validate-then-repair tool-input layer that pairs with these engine changes.
 | QPN MoE kernel lineage | dnv2003/v100-skinny (MIT) |
 | Engine | vLLM |
 | Model | DeepSeek-V4.1-Flash-1214 (deepseek-ai) |
-| Quantization tooling | NVIDIA ModelOpt; GSQ-RCO GGUF: ISTA-DASLab / AtomicChat; NVFP4 packs: Xylolabs and others; MXFP4-uncensored conversion: Infatoshi (Heretic, p-e-w) |
+| Quantization tooling | NVIDIA ModelOpt; GSQ-RCO GGUF: ISTA-DASLab / AtomicChat; native MXFP4 hot experts: Infatoshi (Heretic, p-e-w) |
 
 ---
 
@@ -310,7 +304,7 @@ validate-then-repair tool-input layer that pairs with these engine changes.
 | `model_package/` | small non-weight package files: `serve/`, `tier_maps/`, `experts-mxfp4/manifest.json`, `base/`, `dspark/config.json` |
 | `requirements/` | `requirements-venv.txt` (venv pins) |
 | `run/`, `engine/configs/` | launchers (`run_serve.sh`, `serve_hot_iq_1214.sh`, `env.sh`), profile templates |
-| `tools/` | `conversion/` (`build_packs.py`, `pack_engram_mxfp4.py`, `accept_p1.py`), `pcie-allreduce/`, launcher copies |
+| `tools/` | `conversion/` (`make_bins_mxfp4.py`, `build_packs.py`, `pack_engram_mxfp4.py`, `accept_p1.py`), `pcie-allreduce/`, launcher copies |
 | `third_party/` | `vllm-pcie-allreduce`, `triton_kernels` source copies |
 | `AGENTS.md`, `REVERT.md` | operator notes; patch-revert instructions |
 | `CHANGELOG.md`, `docs/`, `quality/`, `harness/`, `tools/README-1017-uplift.md` | the 1017 build's published record |
