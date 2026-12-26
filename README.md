@@ -5,7 +5,9 @@ This repository builds and runs **DeepSeek-V4.1-Flash-1214 (uncensored)** on eig
 ("hot") experts are the native MXFP4 experts of
 Infatoshi/DeepSeek-V4.1-Flash-1214-MXFP4-uncensored, re-laid-out byte-exact for the
 TP4 pack format, the rest are read from compressed
-IQ2-class GGUF records. Decoding is accelerated by a DSpark FP8 draft
+IQ2-class GGUF records. 
+
+Decoding is accelerated by a DSpark FP8 draft
 head (5 speculative tokens), the engine runs PP2×TP4 over a PCIe peer-to-peer all-reduce
 tuned for V100s that have no NVLink: vLLM only enables its custom all-reduce above two
 GPUs when NVML reports NVLink between every pair, which no PCIe V100 box does, so every
@@ -14,7 +16,9 @@ TP4 all-reduce would otherwise go through NCCL. squibloads' patch (squibloads'
 count as fully connected when every pair has CUDA P2P and routes the decode-size
 all-reduces through 1Cat-vLLM's SM70 push kernel — on this lane that is worth ≈+21%
 decode throughput on a 4-GPU group while staying bit-identical to NCCL, with prefill
-left to NCCL. For long prompts, the RB4 prefill kernel (`v41qpnrb4.so`, built from
+left to NCCL. 
+
+For long prompts, the RB4 prefill kernel (`v41qpnrb4.so`, built from
 `engine/kernels/prefill-rb4/`) re-tunes the SM70 skinny-MoE QPN kernel's row-block factor
 from 2 to 4 on the prompt-reading path, so each block re-reads and re-dequantizes its
 expert weight tile half as often; accumulators and K order are unchanged per row, so the
