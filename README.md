@@ -118,9 +118,30 @@ tally (`nvfp4_8r_tiers.py`); the shipped maps reproduce the measured configurati
 
 ## 3. Build and install
 
-Prerequisites: `git`, `uv`, Python 3.12, CUDA 12.8 toolkit (`CUDA_HOME=/usr/local/cuda-12.8`),
-gcc-14/g++-14, NVIDIA driver 580 branch, ≈40 GB disk and 24+ GiB RAM; the wheel build takes
-1–3 h at `MAX_JOBS≈4–12`.
+Prerequisites: Debian with `sudo`, NVIDIA driver 580 branch, ≈40 GB disk and 24+ GiB RAM; the
+wheel build takes 1–3 h at `MAX_JOBS≈4–12`.
+
+### Quick start
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/icek00b/1cat-deepseek4.1flash-1214-hotiq-uncensored/master/install.sh | bash
+```
+
+or, to review/keep the script first:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/icek00b/1cat-deepseek4.1flash-1214-hotiq-uncensored/master/install.sh
+bash install.sh [TARGET_DIR]
+```
+
+`install.sh` installs the Debian prerequisites (git, Python 3.12, CUDA 12.8 toolkit, gcc-14),
+clones this repository and the 1Cat-vLLM engine source, applies the lane's patch series,
+creates the build/run folders, makes the Python 3.12 venv, installs the pinned requirements,
+builds and installs the wheel, overlays the lane's `vllm/` tree, and builds the extension
+kernels. The model package (weights) is not downloaded. The steps it runs are documented
+below for a manual install.
+
+### Manual install
 
 **1. Engine source.** Clone [`1CatAI/1Cat-vLLM`](https://github.com/1CatAI/1Cat-vLLM), check
 out `899e9ed33` (#1277), apply Volta
