@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash-1017 on 4× V100-32G: handoff (phases 1–3)
 
-**Hardware:** bench-box, 4× V100-SXM2 32G with NVLink. All four GPUs sit behind one x16 Gen3 uplink (12.2 GB/s aggregate). Host RAM is 62 GB; the compute container's memcg is 54 GiB.
+**Hardware:** the bench box, 4× V100-SXM2 32G with NVLink. All four GPUs sit behind one x16 Gen3 uplink (12.2 GB/s aggregate). Host RAM is 62 GB; the compute container's memcg is 54 GiB.
 
 **Model:**
 
@@ -16,7 +16,7 @@
 
 # API with 512K context, packed FP4 KV, session prefix cache, tools, thinking, DSpark5
 docker exec -d ds41-compute-20261024 bash benchmarks/deepseek_v41/tools/run_serve3.sh serve3
-# public exposure on bench-box: forward 127.0.0.1:8000 (1cat-tunnel preset DFLASH2-API) -> container :18000
+# public exposure on the bench box: forward 127.0.0.1:8000 (1cat-tunnel preset DFLASH2-API) -> container :18000
 python3 benchmarks/deepseek_v41/tools/tcp_forward.py 8000 <container-ip> 18000
 ```
 

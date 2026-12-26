@@ -9,7 +9,7 @@ Branch: `codex/ds41-flash-sm70-20261024`.
 The first profile targets V100 32 GiB ×4, TP4, one request, 16,384 total tokens
 and DSpark5. The current numerical profile completed 30 minutes of stability
 qualification and OpenAI API checks, including a 16,255-token input.
-See the [bench-box qualification report](results/bench-box-20261024.md) for raw-run
+See the [bench-box qualification report](results/bench-20261024.md) for raw-run
 performance, resource peaks, the startup registration incident and boundaries.
 
 ## Implementation and numerical boundaries
@@ -83,7 +83,7 @@ Four RSS values overcount it. Storage probes do not establish full-model fit.
 
 ## Checkpoint and environment
 
-Model files are read-only under `/models` on bench-box:
+Model files are read-only under `/models` on the bench box:
 
 | Component | Bytes | Decimal GB |
 | --- | ---: | ---: |
@@ -149,7 +149,7 @@ measured PCIe transactions. Do not sum nested times or replicated group counters
 
 ## Serving scope
 
-`serve-bench-box.yaml` records FP16, TP4, DSpark5, synchronous eager execution,
+`serve-bench.yaml` records FP16, TP4, DSpark5, synchronous eager execution,
 single-request/16K limits, prefill 512, MoE sub-batches 512 and prefetch 1.
 It binds `127.0.0.1:18000`. Combined target/draft chunks 2048/1024 exceeded
 memory; 512 is the approved fallback with unchanged offload. Preserve at least
@@ -157,7 +157,7 @@ memory; 512 is the approved fallback with unchanged offload. Preserve at least
 
 ```bash
 .venv/bin/python -m vllm.entrypoints.openai.api_server \
-  --config benchmarks/deepseek_v41/serve-bench-box.yaml
+  --config benchmarks/deepseek_v41/serve-bench.yaml
 ```
 
 Multimodal inference, concurrency above one, lengths above 16K, asynchronous
